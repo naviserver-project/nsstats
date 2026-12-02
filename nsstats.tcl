@@ -307,6 +307,9 @@ proc ::_ns_stats.navigation.style {} {
 .ns-reload-notice {padding:12px 16px;border-left:4px solid var(--color-anchor,#004080);background:var(--color-secondary-bg,#eef5fb);color:var(--color-body-text,#000);border-radius:3px;}
 .ns-reload-notice-icon {margin-right:0.5em;color:var(--color-anchor,#004080);}
 .ns-library-tag {display:block;font-size:0.85em;}
+.ns-utilization-alerts {margin:0.5em 0;padding-left:1.5em;}
+.ns-utilization-alerts li {margin:0.5em 0;font-weight:normal;}
+.ns-utilization-alert-detail {display:block;margin-top:0.2em;font-weight:normal;}
 .ns-module-reload {display:inline-block;margin:0 0 0 6px;vertical-align:middle;}
 .ns-module-reload button {display:inline-flex;align-items:center;justify-content:center;padding:4px;border:1px solid var(--color-border,#888);border-radius:3px;background:var(--color-body-bg,#fff);color:var(--color-anchor,#004080);cursor:pointer;}
 .ns-module-reload button:focus-visible {outline:2px solid currentColor;outline-offset:2px;}
@@ -2181,7 +2184,7 @@ proc ::_ns_stats.utilization.diskWarnings {current previous elapsed severityVar 
             if {$label eq "write" && $queue > 0 && $oldQueue > 0} {
                 append reason "; writes in flight at both interval endpoints, current depth $queue"
             }
-            lappend reasons $reason
+            lappend reasons [::_ns_stats.utilization.colorize $level $reason]
         }
     }
     return [::_ns_stats.utilization.diskRows $disks \
@@ -2324,7 +2327,7 @@ proc ::_ns_stats.utilization.diskSustainedPanel {} {
                 }
                 if {[dict get $entry contention]>=$samples} {set assessment "sustained contention evidence (device queue present in every interval)"}
                 lappend alerts [::_ns_stats.utilization.colorize $level \
-                    "[string toupper $level]: disk [ns_quotehtml $name] $label latency exceeded the $level threshold for $samples consecutive background intervals; $assessment" 1]
+                    "<strong>[string toupper $level]: disk [ns_quotehtml $name] $label latency exceeded the $level threshold for $samples consecutive background intervals</strong><span class='ns-utilization-alert-detail'>$assessment</span>" 0]
             }
         }
     }
@@ -2336,7 +2339,7 @@ proc ::_ns_stats.utilization.diskSustainedPanel {} {
     if {$alerts eq ""} {
         append html "<p>No sustained disk latency threshold crossings detected. Idle, missing or reset device counters break that device's streak.</p>"
     } else {
-        append html "<p>[join $alerts {; }].</p>"
+        append html "<ul class='ns-utilization-alerts'><li>[join $alerts {</li><li>}]</li></ul>"
     }
     return $html
 }
@@ -2924,8 +2927,16 @@ proc ::_ns_stats.utilization.globalSummary {sample threadCpu} {
     set droppedRateDisplay [::_ns_stats.utilization.colorize $droppedSeverity \
                                 $droppedText]
 
-    set status [expr {[llength $reasons] == 0 ? "OK" : "[string toupper $severity]: [join $reasons {; }]"}]
-    set statusDisplay [::_ns_stats.utilization.colorize $severity $status 1]
+    if {[llength $reasons] == 0} {
+        set statusDisplay [::_ns_stats.utilization.colorize $severity OK 1]
+    } else {
+        set statusDisplay [::_ns_stats.utilization.colorize $severity [string toupper $severity] 1]
+        append statusDisplay {<ul class='ns-utilization-alerts'>}
+        foreach reason $reasons {
+            append statusDisplay "<li>$reason</li>"
+        }
+        append statusDisplay </ul>
+    }
 
     #
     # Return the key/value list expected by ::_ns_stats.process.table.
