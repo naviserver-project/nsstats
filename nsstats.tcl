@@ -2761,7 +2761,7 @@ proc ::_ns_stats.utilization.globalSummary {sample threadCpu} {
     set spooledRate      [::_ns_stats.intervalRate $currentSpooled $previousSpooled $elapsed]
     set droppedRate      [::_ns_stats.intervalRate $currentDropped $previousDropped $elapsed]
     set droppedDelta     [::_ns_stats.intervalDelta $currentDropped $previousDropped]
-    set droppedText      [::_ns_stats.utilization.displayIntervalCounter $droppedDelta $droppedRate "dropped request"]
+    set droppedText      [::_ns_stats.utilization.displayIntervalCounter $droppedDelta $droppedRate "pool-overrun rejection"]
 
     #
     # Interval-average request timing.
@@ -2793,7 +2793,7 @@ proc ::_ns_stats.utilization.globalSummary {sample threadCpu} {
         set spooledRate [::_ns_stats.utilization.sampleTotal $snapshot rates spools]
         set droppedRate [::_ns_stats.utilization.sampleTotal $snapshot rates dropped]
         set droppedDelta [::_ns_stats.utilization.sampleTotal $snapshot deltas dropped]
-        set droppedText [::_ns_stats.utilization.displayIntervalCounter $droppedDelta $droppedRate "dropped request"]
+        set droppedText [::_ns_stats.utilization.displayIntervalCounter $droppedDelta $droppedRate "pool-overrun rejection"]
         set requests [::_ns_stats.utilization.sampleTotal $snapshot deltas requests]
         set timingValues {}
         foreach {key label} {queuetime queue filtertime filter runtime run tracetime trace} {
@@ -3296,7 +3296,7 @@ proc ::_ns_stats.utilization.poolRows {sample} {
             set droppedDelta [::_ns_stats.intervalDelta \
                                   [::_ns_stats.dictGetDef $stats dropped 0] \
                                   [::_ns_stats.dictGetDef $oldStats dropped 0]]
-            set droppedText [::_ns_stats.utilization.displayIntervalCounter $droppedDelta $droppedRate "dropped request"]
+            set droppedText [::_ns_stats.utilization.displayIntervalCounter $droppedDelta $droppedRate "pool-overrun rejection"]
 
             #
             # Share of the total process-wide request rate.
@@ -3850,9 +3850,16 @@ proc ::_ns_stats.utilization {} {
         "Writer Jobs" {
             align right
         }
-        "Dropped (interval)" {
+        "Pool rejects (503)" {
             align right
             class nowrap
+            tooltip {
+                Requests rejected when a connection thread pool reaches its
+                maxconnections limit with rejectoverrun enabled. NaviServer's
+                legacy dropped counter records these events, and the driver
+                attempts a 503 response. This is not a count of connections
+                closed without a response.
+            }
         }
         Status {
             align left
@@ -6456,7 +6463,7 @@ proc ::_ns_stats.process {} {
                         " ([format %.2f [expr {$stats(queued)*100.0/$stats(requests)}]]%)," \
                         " spooled " [::_ns_stats.hr $stats(spools) %1.f] \
                         " ([format %.2f [expr {$stats(spools)*100.0/$stats(requests)}]]%)," \
-                        " dropped " [::_ns_stats.hr $stats(dropped) %1.f] \
+                        " pool-overrun rejections " [::_ns_stats.hr $stats(dropped) %1.f] \
                         " possible-max-reqs " [::_ns_stats.hr $maxReqs %1.1f]rps \
                         "</td></tr>\n"
                     append item "<tr><td class='subtitle'>Request Timing:</td>" \

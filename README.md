@@ -28,7 +28,10 @@ inspection and manual release. These integrations are optional.
 ### Utilization, sampling and history
 
 - A dedicated utilization page shows driver/socket state, connection-pool
-  activity, queued/dropped requests, rates and queue/filter/run/trace timing.
+  activity, queued requests, pool-overrun rejections, rates and
+  queue/filter/run/trace timing. The legacy `ns_server stats dropped` counter
+  records rejections for which the driver attempts a 503 response; it does not
+  measure connections closed without a response.
 - Shared core samples provide interval measurements independent of page
   refreshes. Display windows compare current counters with retained samples
   without changing the sampling cadence.
