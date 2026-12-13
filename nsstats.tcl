@@ -6430,14 +6430,29 @@ proc ::_ns_stats.process {} {
                 set poolPercentage ""
             }
 
-            set rawreqs [ns_server -server $s -pool $pool all]
+            if {[catch {ns_server -server $s -pool $pool active -timings} active]} {
+                set rawreqs [ns_server -server $s -pool $pool all]
+            } else {
+                set rawreqs [concat $active [ns_server -server $s -pool $pool queued]]
+            }
             set reqs {}
-            foreach req $rawreqs {
-                set ts [expr {round([lindex $req end-1])}]
+            foreach rawreq $rawreqs {
+                set req [lrange $rawreq 0 6]
+                set timings [lindex $rawreq 7]
+                set ts [expr {round([lindex $req 5])}]
                 if {$ts >= 60} {
                     lappend req [clock format [expr {[clock seconds] - $ts}] -format {%y/%m/%d %H:%M:%S}]
                 } else {
                     lappend req .
+                }
+                if {[dict exists $timings phase]} {
+                    set phases [list "phase=[dict get $timings phase]"]
+                    foreach phase {queue filter run} {
+                        set value [dict get $timings $phase]
+                        set label [expr {$value eq "" ? "n/a" : [format "%.3f ms" [expr {$value * 1000}]]}]
+                        lappend phases "$phase=$label"
+                    }
+                    append req "  \[[join $phases {, }]\]"
                 }
                 lappend reqs [ns_quotehtml $req]
             }
