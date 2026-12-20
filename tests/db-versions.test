@@ -1,0 +1,226 @@
+# This Source Code Form is subject to the terms of the Mozilla Public
+# License, v. 2.0. If a copy of the MPL was not distributed with this
+# file, You can obtain one at https://mozilla.org/MPL/2.0/.
+
+# Standalone: tclsh tests/db-versions.test
+package require tcltest 2.2
+namespace import ::tcltest::*
+set f [open [file join [file dirname [info script]] .. nsstats.tcl]]
+try {set source [read $f]} finally {close $f}
+set definition ""
+foreach line [split $source \n] {
+    if {$definition ne "" || [regexp {^proc ::_ns_stats\.process\.(dbversion[^ ]*|dbpools|dbaccess|dbpoolnames|dbfilesize) } $line]} {
+        append definition $line \n
+        if {[info complete $definition]} {eval $definition; set definition ""}
+    }
+}
+proc ns_quotehtml {text} {
+    string map {& &amp; < &lt; > &gt; {"} &quot; ' &#39;} $text
+}
+proc ::_ns_stats.pretty {args} {lindex $args 1}
+proc ns_db {cmd args} {
+    if {$cmd eq "currenthandles"} {return $::currentHandles}
+    lappend ::calls [list $cmd {*}$args]
+    switch -- $cmd {
+        pools {
+            if {$::mode eq "pools-error"} {error unavailable}
+            return $::accessiblePools
+        }
+        stats {return [list {pool<script>} {gethandles 0 statements 0}]}
+        gethandle {
+            if {$::mode eq "busy"} {error timeout}
+            if {$::mode eq "empty"} {return {}}
+            return handle1
+        }
+        info {
+            if {$::mode eq "error"} {error unsupported}
+            if {$::mode eq "html-error"} {error {<failed>&}}
+            return $::versionInfo
+        }
+        releasehandle {return}
+        default {error "unexpected ns_db call"}
+    }
+}
+proc ns_thread {cmd args} {
+    lappend ::threadCalls $cmd
+    switch -- $cmd {
+        create {
+            if {$::mode eq "thread-error"} {error "cannot create worker"}
+            set ::workerResult [uplevel #0 [lindex $args 0]]
+            return worker1
+        }
+        wait {return $::workerResult}
+        default {error "unexpected thread call"}
+    }
+}
+proc ns_info {option} {
+    if {$option eq "server"} {return $::serverName}
+    error "unexpected ns_info call"
+}
+proc setup {} {
+    set ::calls {}
+    set ::threadCalls {}
+    set ::currentHandles {}
+    set ::mode ok
+    set ::serverName openacs.org
+    set ::accessiblePools {pool3 pool1 pool2 smtp_sqlite}
+    set ::versionInfo {type sqlite clientversion 3053004 serverversion 3053004 clientversionstring 3.53.4 serverversionstring 3.53.4}
+}
+proc ns_config {section key default} {
+    if {[info exists ::dbFileConfig($section,$key)]} {
+        return $::dbFileConfig($section,$key)
+    }
+    if {$key eq "pools"} {return $::configuredPools}
+    return $default
+}
+proc ::_ns_stats.hr {value} {return $value}
+
+test db-version-1 {prefer driver strings without interpreting numeric encodings} -body {
+    ::_ns_stats.process.dbversion.format {clientversion 3055000 clientversionstring 3.55.0} clientversion
+} -result 3.55.0
+test db-version-lmdb-1 {numeric fallback is raw and backend independent} -body {
+    list [::_ns_stats.process.dbversion.format {clientversion 9031} clientversion] \
+         [::_ns_stats.process.dbversion.format {serverversion 170012} serverversion]
+} -result {9031 170012}
+test db-version-lmdb-display {LMDB strings are displayed} -setup setup -body {
+    set ::versionInfo {type LMDB clientversion 9031 serverversion 9031 clientversionstring 0.9.31 serverversionstring 0.9.31}
+    ::_ns_stats.process.dbversion pool1
+} -result {LMDB: client 0.9.31, database 0.9.31}
+test db-version-2 {client and server strings are independent with per-field fallback} -setup setup -body {
+    set ::versionInfo {type PostgreSQL clientversion 170012 serverversion 130020 clientversionstring 17.12 serverversionstring {}}
+    ::_ns_stats.process.dbversion pool1
+} -result {PostgreSQL: client 17.12, database 130020}
+test db-version-3 {unknown numeric values and absent fields} -body {
+    list [::_ns_stats.process.dbversion.format {clientversion 0} clientversion] \
+         [::_ns_stats.process.dbversion.format {clientversion -1} clientversion] \
+         [::_ns_stats.process.dbversion.format {clientversion invalid} clientversion] \
+         [::_ns_stats.process.dbversion.format {} clientversion]
+} -result {unknown unknown unknown unknown}
+test db-version-string-escape {driver strings are escaped in HTML output} -setup setup -body {
+    set ::versionInfo {type LMDB clientversion 9031 serverversion 9031 clientversionstring {<0.9>&} serverversionstring 0.9.31}
+    ::_ns_stats.process.dbversion pool1
+} -result {LMDB: client &lt;0.9&gt;&amp;, database 0.9.31}
+test db-version-4 {bounded acquisition and guaranteed release} -setup setup -body {
+    set result [::_ns_stats.process.dbversion pool1]
+    list $result $::calls
+} -result {{sqlite: client 3.53.4, database 3.53.4} {{gethandle -timeout 1ms -- pool1} {info handle1} {releasehandle handle1}}}
+test db-version-legacy {older drivers display raw numbers} -setup setup -body {
+    set ::versionInfo {type sqlite clientversion 3053004 serverversion 3053004}
+    ::_ns_stats.process.dbversion pool1
+} -result {sqlite: client 3053004, database 3053004}
+test db-version-5 {busy pools leave statistics available} -setup setup -body {
+    set ::mode busy
+    list [::_ns_stats.process.dbversion pool1] [llength $::calls]
+} -result {{Versions: unavailable (timeout)} 1}
+test db-version-6 {lookup error still releases handle} -setup setup -body {
+    set ::mode error
+    list [::_ns_stats.process.dbversion pool1] [lindex $::calls end]
+} -result {{Versions: unavailable (unsupported)} {releasehandle handle1}}
+test db-version-7 {drivers without callback still release handle} -setup setup -body {
+    set ::versionInfo {type old}
+    list [::_ns_stats.process.dbversion pool1] [lindex $::calls end]
+} -result {{Versions: unavailable (driver does not expose version information)} {releasehandle handle1}}
+test db-version-8 {main page pool rows include escaped names and versions} -setup setup -body {
+    set row [join [::_ns_stats.process.dbpools]]
+    list [string match {*pool&lt;script&gt;:*} $row] \
+         [string match {*sqlite: client 3.53.4, database 3.53.4<br>*} $row] \
+         [string match {*statements 0*</tr>} $row]
+} -result {1 1 1}
+test db-version-9 {driver names are HTML escaped} -setup setup -body {
+    set ::versionInfo {type {<driver>} clientversion 1 serverversion 2}
+    ::_ns_stats.process.dbversion pool1
+} -result {&lt;driver&gt;: client 1, database 2}
+test db-version-10 {request-owned pools use a separate worker handle} -setup setup -body {
+    set ::currentHandles {pool1 {requestHandle 1}}
+    list [::_ns_stats.process.dbversion pool1] $::threadCalls $::calls
+} -result {{sqlite: client 3.53.4, database 3.53.4} {create wait} {{gethandle -timeout 1ms -- pool1} {info handle1} {releasehandle handle1}}}
+test db-version-11 {worker lookup failures still release the worker handle} -setup setup -body {
+    set ::currentHandles {pool1 {requestHandle 1}}
+    set ::mode error
+    list [::_ns_stats.process.dbversion pool1] $::threadCalls [lindex $::calls end]
+} -result {{Versions: unavailable (unsupported)} {create wait} {releasehandle handle1}}
+test db-version-12 {worker creation failure keeps the page available} -setup setup -body {
+    set ::currentHandles {pool1 {requestHandle 1}}
+    set ::mode thread-error
+    list [::_ns_stats.process.dbversion pool1] $::calls
+} -result {{Versions: unavailable (cannot create worker)} {}}
+test db-version-13 {empty successful acquisition means pool timeout} -setup setup -body {
+    set ::mode empty
+    list [::_ns_stats.process.dbversion pool1] $::calls
+} -result {{Versions: unavailable (no free database handle within 1ms)} {{gethandle -timeout 1ms -- pool1}}}
+test db-version-14 {lookup errors are HTML escaped and handles released} -setup setup -body {
+    set ::mode html-error
+    list [::_ns_stats.process.dbversion pool1] [lindex $::calls end]
+} -result {{Versions: unavailable (&lt;failed&gt;&amp;)} {releasehandle handle1}}
+test db-access-1 {effective server pools appear in sorted order} -setup setup -body {
+    ::_ns_stats.process.dbaccess
+} -result {pool1, pool2, pool3, smtp_sqlite}
+test db-access-2 {runtime restrictions are visible independently of global pools} -setup setup -body {
+    set ::accessiblePools {pool1 pool2 pool3}
+    ::_ns_stats.process.dbaccess
+} -result {pool1, pool2, pool3}
+test db-access-3 {server and pool names are HTML escaped} -setup setup -body {
+    set ::serverName {<server>}
+    set ::accessiblePools {{<pool>}}
+    ::_ns_stats.process.dbaccess
+} -result {&lt;pool&gt;}
+test db-access-4 {empty and unavailable pool access have explicit displays} -setup setup -body {
+    set ::accessiblePools {}
+    set empty [::_ns_stats.process.dbaccess]
+    set ::mode pools-error
+    list $empty [::_ns_stats.process.dbaccess]
+} -result {{{}} unavailable}
+
+test db-size-1 {SQLite database and WAL sizes need no database handle} -setup {
+    setup
+    set path [makeFile [string repeat x 100] db-size.sqlite]
+    set wal [makeFile [string repeat x 20] db-size.sqlite-wal]
+    set ::dbFileConfig(ns/db/pool/sqlite,driver) local
+    set ::dbFileConfig(ns/db/drivers,local) /usr/local/ns/bin/nsdbsqlite.so
+    set ::dbFileConfig(ns/db/pool/sqlite,datasource) $path
+} -body {
+    list [::_ns_stats.process.dbfilesize sqlite] $::calls
+} -cleanup {
+    removeFile db-size.sqlite
+    removeFile db-size.sqlite-wal
+    unset ::dbFileConfig
+} -result {{Database file: 101B, WAL: 21B} {}}
+
+test db-size-2 {missing files, memory and URI databases are distinguished} -setup {
+    set ::dbFileConfig(ns/db/pool/sqlite,driver) local
+    set ::dbFileConfig(ns/db/drivers,local) /usr/local/ns/bin/nsdbsqlite.so
+} -body {
+    set results {}
+    foreach path {/nonexistent/nsstats-test.sqlite :memory: file:test.sqlite relative.sqlite} {
+        set ::dbFileConfig(ns/db/pool/sqlite,datasource) $path
+        lappend results [::_ns_stats.process.dbfilesize sqlite]
+    }
+    set results
+} -cleanup {
+    unset ::dbFileConfig
+} -result {{Database file size: unavailable} {Database size: in-memory} {Database file size: unavailable} {Database file size: unavailable}}
+
+test db-size-3 {other database drivers do not expose a local file size} -setup {
+    set ::dbFileConfig(ns/db/pool/postgres,driver) postgres
+    set ::dbFileConfig(ns/db/drivers,postgres) /usr/local/ns/bin/nsdbpg.so
+} -body {
+    ::_ns_stats.process.dbfilesize postgres
+} -cleanup {
+    unset ::dbFileConfig
+} -result {}
+
+test db-access-5 {other servers use their own comma-separated known pools} -setup setup -body {
+    set ::configuredPools {pool<script>,unknown}
+    ::_ns_stats.process.dbaccess other
+} -result {pool&lt;script&gt;}
+test db-access-6 {other server wildcard expands global pools} -setup setup -body {
+    set ::configuredPools *
+    ::_ns_stats.process.dbaccess other
+} -result {pool&lt;script&gt;}
+test db-access-7 {other servers without configured pools have no access} -setup setup -body {
+    set ::configuredPools ""
+    ::_ns_stats.process.dbaccess other
+} -result {{}}
+set failed $::tcltest::numTests(Failed)
+cleanupTests
+exit [expr {$failed > 0}]
