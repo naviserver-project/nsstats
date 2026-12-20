@@ -5445,23 +5445,18 @@ proc ::_ns_stats.process.table {values} {
     return $html
 }
 
-proc ::_ns_stats.process.dbversion.format {type version} {
-    if {![string is entier -strict $version] || $version <= 0} {
-        return unknown
+proc ::_ns_stats.process.dbversion.format {info field} {
+    set stringField ${field}string
+    if {[dict exists $info $stringField] && [dict get $info $stringField] ne ""} {
+        return [dict get $info $stringField]
     }
-    switch -- [string tolower $type] {
-        sqlite {
-            return [format %d.%d.%d [expr {$version / 1000000}] \
-                        [expr {$version / 1000 % 1000}] [expr {$version % 1000}]]
-        }
-        postgresql - postgres {
-            if {$version >= 100000} {
-                return [format %d.%d [expr {$version / 10000}] [expr {$version % 10000}]]
-            }
+    if {[dict exists $info $field]} {
+        set version [dict get $info $field]
+        if {[string is entier -strict $version] && $version > 0} {
+            return $version
         }
     }
-    # Other drivers and older PostgreSQL versions may use different encodings.
-    return $version
+    return unknown
 }
 
 proc ::_ns_stats.process.dbversion {pool} {
@@ -5499,8 +5494,8 @@ proc ::_ns_stats.process.dbversion {pool} {
             set result "Versions: unavailable ([ns_quotehtml [dict get $info _nsstats_error]])"
         } elseif {[dict exists $info clientversion] && [dict exists $info serverversion]} {
             set type [dict get $info type]
-            set client [::_ns_stats.process.dbversion.format $type [dict get $info clientversion]]
-            set server [::_ns_stats.process.dbversion.format $type [dict get $info serverversion]]
+            set client [::_ns_stats.process.dbversion.format $info clientversion]
+            set server [::_ns_stats.process.dbversion.format $info serverversion]
             set result "[ns_quotehtml $type]: client [ns_quotehtml $client], database [ns_quotehtml $server]"
         } else {
             set result "Versions: unavailable (driver does not expose version information)"

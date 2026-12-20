@@ -1,6 +1,6 @@
 # Nsstats: NaviServer Monitoring and Administration
 
-**Release:** 1.15
+**Release:** 1.16
 
 Nsstats provides a web administration interface for inspecting a NaviServer
 process and its virtual servers. Its pages cover utilization, connection pools
@@ -258,9 +258,10 @@ notice. Incremental refreshes do not re-certify full-window coverage.
 ## Process, modules and database pools
 
 The main Process page shows client and database versions beside each pool's
-statistics when the driver implements `ns_db info` version reporting. SQLite
-versions are shown as dotted release numbers; PostgreSQL 10 and later use
-`major.minor`. Other encodings are shown numerically.
+statistics when the driver implements `ns_db info` version reporting. It uses
+`clientversionstring` and `serverversionstring` for display, falling back per
+field to the raw numeric version when the string is absent or empty. Drivers
+are responsible for formatting their own version encodings.
 
 Collection briefly borrows a handle with a 1 ms pool wait timeout and releases
 it even if version lookup fails. Busy or inaccessible pools and drivers without
@@ -679,3 +680,10 @@ low-volume stalls rather than hiding them. No slow-SQL events or statements are
 collected; correlate the recorded interval with existing SQL logs separately.
 A bounded buffer is not a complete incident log. It survives Tcl reload, not restart.
 Deploy both core tcl/ns_stats.tcl and nsstats.tcl; binaries need not be rebuilt.
+
+## Database version display
+
+The process page prefers the `clientversionstring` and `serverversionstring`
+fields returned by `ns_db info`. If a driver omits a display string or returns
+an empty string, nsstats displays the corresponding raw numeric version.
+Version encodings remain the responsibility of each database driver.
