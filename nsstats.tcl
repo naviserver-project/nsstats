@@ -1144,6 +1144,7 @@ proc ::_ns_stats.utilization.readHistory {minutes {projector ::_ns_stats.utiliza
 
 # Produce literal JSON, including nulls for unknown observations and gaps.
 proc ::_ns_stats.utilization.historyChart {id title unit points kind} {
+    if {[info commands ::ns_json] eq ""} {return ""}
     set names {Total}
     if {$kind eq "pools"} {
         set names {}
@@ -3039,15 +3040,10 @@ proc ::_ns_stats.utilization.driverRows {sample threadCpu} {
         set writerConfig  [ns_config $section writerthreads 0]
         set spoolerConfig [ns_config $section spoolerthreads 0]
 
-        set waiting [dict get $stats waiting]
-        set reading [dict get $stats reading]
-        set closing [dict get $stats closing]
-
-        #
-        # The sum covers the driver-local lists. It is not the complete
-        # drvPtr->queuesize value.
-        #
-        set localSockets [expr {$waiting + $reading + $closing}]
+        # Older drivers omit socket-state gauges.
+        set waiting [::_ns_stats.dictGetDef $stats waiting -1]
+        set reading [::_ns_stats.dictGetDef $stats reading -1]
+        set closing [::_ns_stats.dictGetDef $stats closing -1]
 
         #
         # Obtain interval rates when a previous sample for the same
@@ -3183,19 +3179,26 @@ proc ::_ns_stats.utilization.driverRows {sample threadCpu} {
                                   [expr {$driverCpu < 0.0 ? "\u2014" : "[format %.1f $driverCpu]%" }]]
 
         set waitingSeverity [expr {$waiting > 0 ? "warning" : "ok"}]
-        set waitingDisplay  [::_ns_stats.utilization.colorize $waitingSeverity $waiting]
+        set waitingDisplay [expr {$waiting < 0 ? "\u2014"
+                                  : [::_ns_stats.utilization.colorize $waitingSeverity $waiting]}]
 
         set errorSeverity  [expr {$errorRate > 0.0 ? "warning" : "ok"}]
         set errorDisplay   [::_ns_stats.utilization.colorize $errorSeverity $errorText]
 
-        set socketsPercentage [expr {$localSockets * 100.0 / $maxQueueSize}]
-        set socketsSeverity   [expr {$socketsPercentage >= 90.0 ? "critical" : $socketsPercentage >= 75.0 ? "warning" : "ok" }]
-        set socketsDisplay    [::_ns_stats.utilization.colorize $socketsSeverity \
-                                   "$localSockets/$maxQueueSize ([format %.1f $socketsPercentage]%)"]
+        set socketsPercentage null
+        set socketsDisplay "\u2014"
+        if {$waiting >= 0 && $reading >= 0 && $closing >= 0} {
+            # Count only the driver-local lists, which are part of drvPtr->queuesize.
+            set localSockets [expr {$waiting + $reading + $closing}]
+            set socketsPercentage [expr {$localSockets * 100.0 / $maxQueueSize}]
+            set socketsSeverity [expr {$socketsPercentage >= 90.0 ? "critical" : $socketsPercentage >= 75.0 ? "warning" : "ok"}]
+            set socketsDisplay [::_ns_stats.utilization.colorize $socketsSeverity \
+                                    "$localSockets/$maxQueueSize ([format %.1f $socketsPercentage]%)"]
+        }
 
         lappend driverNames       [dict get $cpuInfo driverName]
         lappend cpuValues         [expr {$driverCpu >= 0.0 ? [format %.1f $driverCpu] : "null"}]
-        lappend socketPercentages [expr {$localSockets * 100.0 / $maxQueueSize}]
+        lappend socketPercentages $socketsPercentage
 
 
         lappend rows [list \
@@ -3206,9 +3209,9 @@ proc ::_ns_stats.utilization.driverRows {sample threadCpu} {
                           $spooledDisplay \
                           $errorDisplay \
                           $capacityDisplay \
-                          $reading \
+                          [expr {$reading < 0 ? "\u2014" : $reading}] \
                           $waitingDisplay \
-                          $closing \
+                          [expr {$closing < 0 ? "\u2014" : $closing}] \
                           $socketsDisplay \
                           $writerDisplay \
                           $spoolerDisplay \
@@ -3482,6 +3485,7 @@ proc ::_ns_stats.utilization.poolRows {sample} {
 # Series values must be numbers or the literal "null".
 #
 proc ::_ns_stats.utilization.chart {args} {
+    if {[info commands ::ns_json] eq ""} {return ""}
     ns_parseargs {
         {-id ""}
         {-title ""}
@@ -3891,10 +3895,14 @@ proc ::_ns_stats.utilization {} {
         |   cursor: help;
         |}
         |</style>
-        |<script src="https://code.highcharts.com/highcharts.js"></script>
-        |<script src="https://code.highcharts.com/modules/exporting.js"></script>
-        |<script src="https://code.highcharts.com/modules/export-data.js"></script>
     }]
+    if {[info commands ::ns_json] ne ""} {
+        append ::extraHeadEntries "\n" [ns_trim -delimiter | {
+            |<script src="https://code.highcharts.com/highcharts.js"></script>
+            |<script src="https://code.highcharts.com/modules/exporting.js"></script>
+            |<script src="https://code.highcharts.com/modules/export-data.js"></script>
+        }]
+    }
 
     set driverChart [::_ns_stats.utilization.chart \
                          -id driver-utilization \
@@ -3935,7 +3943,8 @@ proc ::_ns_stats.utilization {} {
         [::_ns_stats.utilization.diskSustainedPanel] \
         [::_ns_stats.utilization.storageStallsPanel] \
         "\n<p></p>" \
-        "\n<div class='utilization-charts'>$driverChart $poolChart</div>" \
+        [expr {$driverChart eq "" && $poolChart eq "" ? ""
+               : "\n<div class='utilization-charts'>$driverChart $poolChart</div>"}] \
         "<h2>Network Drivers</h2>" \
         [::_ns_stats.results drivers 0 $driverTitles "?@page=utilization" $driverRows 0 $driverAlign] \
         "<h2 id='nsstats-pools'>Servers and Connection Pools</h2>" \
